@@ -1,0 +1,92 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isPartnerOwner(partnerId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/partners/$(partnerId))
+        && (
+          firestore.get(/databases/(default)/documents/partners/$(partnerId)).data.ownerId == request.auth.uid
+          || (
+            firestore.get(/databases/(default)/documents/partners/$(partnerId)).data.ownerId == ''
+            && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+            && 'partnerId' in firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data
+            && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.partnerId == partnerId
+          )
+        );
+    }
+
+    function isUserBoundPartner(partnerId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && 'partnerId' in firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.partnerId == partnerId;
+    }
+
+    function isBoundPendingPartner(partnerId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/partners/$(partnerId))
+        && firestore.get(/databases/(default)/documents/partners/$(partnerId)).data.verificationStatus == 'menunggu'
+        && (
+          firestore.get(/databases/(default)/documents/partners/$(partnerId)).data.ownerId == request.auth.uid
+          || (
+            firestore.get(/databases/(default)/documents/partners/$(partnerId)).data.ownerId == ''
+            && isUserBoundPartner(partnerId)
+          )
+        );
+    }
+
+    function isPartnerOwnerOfOrder(orderId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/orders/$(orderId))
+        && firestore.exists(/databases/(default)/documents/partners/$(firestore.get(/databases/(default)/documents/orders/$(orderId)).data.partnerId))
+        && (
+          firestore.get(/databases/(default)/documents/partners/$(firestore.get(/databases/(default)/documents/orders/$(orderId)).data.partnerId)).data.ownerId == request.auth.uid
+          || (
+            firestore.get(/databases/(default)/documents/partners/$(firestore.get(/databases/(default)/documents/orders/$(orderId)).data.partnerId)).data.ownerId == ''
+            && isUserBoundPartner(firestore.get(/databases/(default)/documents/orders/$(orderId)).data.partnerId)
+          )
+        );
+    }
+
+    match /partnerDocuments/{uid}/{fileName} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*|application/pdf');
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
+    }
+
+    match /paymentProofs/{orderId}/{uid}/{fileName} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid) || isPartnerOwnerOfOrder(orderId);
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*|application/pdf');
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid) || isPartnerOwnerOfOrder(orderId);
+    }
+
+    match /businessPhotos/{partnerId}/{fileName} {
+      allow read: if isAdmin() || isPartnerOwner(partnerId);
+      allow create, update: if (
+          isAdmin()
+          || isPartnerOwner(partnerId)
+          || isBoundPendingPartner(partnerId)
+        )
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+      allow delete: if isAdmin() || isPartnerOwner(partnerId);
+    }
+  }
+}

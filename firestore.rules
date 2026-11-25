@@ -1,0 +1,212 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function currentUser() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && currentUser().role == 'admin';
+    }
+
+    function isPartnerRole() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && currentUser().role == 'partner';
+    }
+
+    function isApprovedPartner() {
+      return isPartnerRole() && currentUser().verificationStatus == 'disetujui';
+    }
+
+    function isPartnerOwner(partnerId) {
+      return isApprovedPartner()
+        && exists(/databases/$(database)/documents/partners/$(partnerId))
+        && (
+          get(/databases/$(database)/documents/partners/$(partnerId)).data.ownerId == request.auth.uid
+          || (
+            get(/databases/$(database)/documents/partners/$(partnerId)).data.ownerId == ''
+            && 'partnerId' in currentUser()
+            && currentUser().partnerId == partnerId
+          )
+        );
+    }
+
+    function isPendingPartner(partnerId) {
+      return exists(/databases/$(database)/documents/partners/$(partnerId)) && get(/databases/$(database)/documents/partners/$(partnerId)).data.verificationStatus == 'menunggu';
+    }
+
+    function isBoundPendingPartner(partnerId) {
+      return isPartnerRole()
+        && 'partnerId' in currentUser()
+        && currentUser().partnerId == partnerId
+        && isPendingPartner(partnerId);
+    }
+
+    function isOrderParticipant(orderId) {
+      return signedIn() && exists(/databases/$(database)/documents/orders/$(orderId)) && (
+        get(/databases/$(database)/documents/orders/$(orderId)).data.customerId == request.auth.uid ||
+        isPartnerOwner(get(/databases/$(database)/documents/orders/$(orderId)).data.partnerId)
+      );
+    }
+
+    match /users/{userId} {
+      allow read: if isSelf(userId) || isAdmin();
+      allow create: if isSelf(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.role in ['customer', 'partner']
+        && (
+          (request.resource.data.role == 'customer' && request.resource.data.verificationStatus == 'disetujui') ||
+          (request.resource.data.role == 'partner' && request.resource.data.verificationStatus == 'menunggu')
+        )
+        && !request.resource.data.keys().hasAny(['passwordHash', 'passwordSalt']);
+      allow update: if isAdmin() || (
+        isSelf(userId)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.uid == resource.data.uid
+        && (
+          !('verificationStatus' in resource.data)
+          || request.resource.data.verificationStatus == resource.data.verificationStatus
+          || (resource.data.verificationStatus == 'ditolak' && request.resource.data.verificationStatus == 'menunggu')
+        )
+        && (
+          !('favoritePartnerIds' in resource.data)
+          || request.resource.data.favoritePartnerIds == resource.data.favoritePartnerIds
+        )
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'phone', 'email', 'address', 'favoritePartnerIds', 'verificationStatus',
+          'rejectionReason', 'updatedAt'
+        ])
+      );
+      allow delete: if isAdmin() || (
+        isSelf(userId)
+        && resource.data.role == 'partner'
+        && resource.data.verificationStatus == 'menunggu'
+        && 'partnerId' in resource.data
+      );
+    }
+
+    match /partners/{partnerId} {
+      allow read: if signedIn();
+      allow create: if request.resource.data.verificationStatus == 'menunggu'
+        && request.resource.data.id == partnerId
+        && request.resource.data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'name', 'category', 'description', 'address',
+          'latitude', 'longitude', 'hours', 'serviceModes', 'homeServiceRadiusKm',
+          'transportFee', 'bankName', 'bankAccountNumber', 'bankAccountName', 'photoUri',
+          'documentUris', 'verificationStatus', 'rejectionReason', 'createdAt'
+        ])
+        && (
+          isAdmin()
+          || (isPartnerRole() && request.resource.data.ownerId == request.auth.uid)
+          || (
+            isPartnerRole()
+            && request.resource.data.ownerId == ''
+            && 'partnerId' in currentUser()
+            && currentUser().partnerId == partnerId
+          )
+        );
+      allow update: if isAdmin() || (
+        isPartnerRole()
+        && 'partnerId' in currentUser()
+        && currentUser().partnerId == partnerId
+        && (
+          (
+            resource.data.ownerId == request.auth.uid
+            && request.resource.data.ownerId == request.auth.uid
+            && (
+              request.resource.data.verificationStatus == resource.data.verificationStatus ||
+              (resource.data.verificationStatus == 'ditolak' && request.resource.data.verificationStatus == 'menunggu')
+            )
+          ) ||
+          (
+            resource.data.ownerId == ''
+            && request.resource.data.ownerId == request.auth.uid
+            && request.resource.data.verificationStatus == 'menunggu'
+          )
+        )
+      );
+      allow delete: if isAdmin() || (
+        isPartnerRole()
+        && 'partnerId' in currentUser()
+        && currentUser().partnerId == partnerId
+        && resource.data.ownerId == ''
+      );
+    }
+
+    match /services/{serviceId} {
+      allow read: if signedIn();
+      allow create: if isAdmin() || isPartnerOwner(request.resource.data.partnerId) || isBoundPendingPartner(request.resource.data.partnerId);
+      allow update: if isAdmin() || isPartnerOwner(resource.data.partnerId);
+      allow delete: if isAdmin() || isPartnerOwner(resource.data.partnerId) || isBoundPendingPartner(resource.data.partnerId);
+    }
+
+    match /therapists/{therapistId} {
+      allow read: if signedIn();
+      allow create: if isAdmin() || isPartnerOwner(request.resource.data.partnerId) || isBoundPendingPartner(request.resource.data.partnerId);
+      allow update: if isAdmin() || isPartnerOwner(resource.data.partnerId);
+      allow delete: if isAdmin() || isPartnerOwner(resource.data.partnerId) || isBoundPendingPartner(resource.data.partnerId);
+    }
+
+    match /orders/{orderId} {
+      allow read: if isAdmin() || isOrderParticipant(orderId);
+      allow create: if signedIn() && request.resource.data.customerId == request.auth.uid;
+      allow update: if isAdmin() || (
+        isOrderParticipant(orderId)
+        && request.resource.data.customerId == resource.data.customerId
+        && request.resource.data.partnerId == resource.data.partnerId
+        && request.resource.data.serviceId == resource.data.serviceId
+        && request.resource.data.total == resource.data.total
+        && request.resource.data.createdAt == resource.data.createdAt
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && exists(/databases/$(database)/documents/orders/$(request.resource.data.orderId))
+        && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.customerId == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.status == 'selesai'
+        && !exists(/databases/$(database)/documents/reviews/$(request.resource.data.orderId));
+      allow update: if isAdmin() || (
+        signedIn()
+        && resource.data.customerId == request.auth.uid
+        && request.resource.data.customerId == resource.data.customerId
+        && request.resource.data.partnerId == resource.data.partnerId
+        && request.resource.data.orderId == resource.data.orderId
+      );
+      allow delete: if isAdmin() || (signedIn() && resource.data.customerId == request.auth.uid);
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if isAdmin() || isPartnerOwner(resource.data.partnerId);
+      allow create: if isAdmin() || isPartnerOwner(request.resource.data.partnerId);
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /complaints/{complaintId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'baru'
+        && request.resource.data.keys().hasOnly([
+          'id', 'userId', 'userName', 'phone', 'subject', 'message', 'status', 'createdAt'
+        ]);
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+  }
+}

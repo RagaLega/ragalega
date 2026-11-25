@@ -1,0 +1,38 @@
+import { MD3LightTheme, type MD3Theme } from 'react-native-paper';
+import { tokens } from './tokens';
+
+export const theme: MD3Theme = {
+  ...MD3LightTheme,
+  roundness: tokens.radius.md,
+  colors: {
+    ...MD3LightTheme.colors,
+    primary: tokens.color.primary,
+    onPrimary: '#FFFFFF',
+    primaryContainer: tokens.color.primarySoft,
+    onPrimaryContainer: tokens.color.primaryDark,
+    secondary: tokens.color.accent,
+    onSecondary: tokens.color.text,
+    secondaryContainer: tokens.color.accentSoft,
+    onSecondaryContainer: tokens.color.warning,
+    tertiary: tokens.color.success,
+    onTertiary: '#FFFFFF',
+    tertiaryContainer: tokens.color.successSoft,
+    onTertiaryContainer: tokens.color.success,
+    background: tokens.color.background,
+    onBackground: tokens.color.text,
+    surface: tokens.color.surface,
+    onSurface: tokens.color.text,
+    surfaceVariant: tokens.color.surfaceMuted,
+    onSurfaceVariant: tokens.color.textMuted,
+    outline: tokens.color.border,
+    outlineVariant: tokens.color.border,
+    error: tokens.color.danger,
+    onError: '#FFFFFF',
+    errorContainer: tokens.color.dangerSoft,
+    onErrorContainer: tokens.color.danger,
+    scrim: '#000000',
+    inverseSurface: tokens.color.text,
+    inverseOnSurface: tokens.color.surface,
+    inversePrimary: tokens.color.primarySoft,
+  },
+};
